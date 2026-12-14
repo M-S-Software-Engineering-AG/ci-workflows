@@ -1,6 +1,7 @@
 name: common auto tag
 
-# Caller triggers on push to release/** and calls this with `secrets: inherit`.
+# Caller triggers on push to release/** and/or main and calls this with `secrets: inherit`.
+# release/X.Y tags vX.Y.*; any other branch bumps the patch of the latest v<digit>* tag reachable from it.
 on:
   workflow_call:
     inputs:
@@ -47,15 +48,23 @@ jobs:
           SOURCE_PATHS: ${{ inputs.source-paths }}
         run: |
           read -ra paths <<< "$SOURCE_PATHS"
-          line=${GITHUB_REF_NAME#release/}
-          if latest=$(git describe --tags --abbrev=0 --match "v$line.*" 2>/dev/null); then
+          if [[ "$GITHUB_REF_NAME" == release/* ]]; then
+            line=${GITHUB_REF_NAME#release/}
+            match="v$line.*"
+          else
+            line=""
+            match="v[0-9]*"
+          fi
+          if latest=$(git describe --tags --abbrev=0 --match "$match" 2>/dev/null); then
             if git diff --quiet "$latest" HEAD -- "${paths[@]}"; then
               echo "no source changes since $latest, skipping"; exit 0
             fi
-            next="v$line.$((${latest##*.} + 1))"
-          else
+            next="${latest%.*}.$((${latest##*.} + 1))"
+          elif [ -n "$line" ]; then
             latest="no v$line tag"
             next="v$line.0"
+          else
+            echo "::error::no v* tag reachable from $GITHUB_REF_NAME; tag the first version by hand"; exit 1
           fi
           echo "$latest -> $next"
           git tag "$next"
